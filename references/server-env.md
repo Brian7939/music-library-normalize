@@ -56,6 +56,48 @@ ssh -i ~/.ssh/id_ed25519 <user>@<host>.tailXXXX.ts.net
 - 客户端「找不到 Core」：Roon 靠局域网广播（SOOD，UDP 9003）发现 Core，三层隧道（Tailscale/VPN）不转发广播。
   快速判据：`arp -an` 看对方是否 `incomplete`，以及两端公网 IP / 网关 MAC 是否一致。
 
+## Roon 运行状态排查（「是不是有个终端在用」）
+
+用户问这句时有两个含义，**两个都要答**：① Roon 的播放端（zone / endpoint）现在在不在播；② 服务器上有没有终端进程 / SSH 会话在操作 Roon。三处证据都要看，少看一处就会误判。
+
+**1. 播放状态看日志（不需要任何授权，最快）**
+
+```bash
+sudo grep -iE "\[zone |Loaded Queue|playing" /root/.RoonServer/Logs/RoonServer_log.txt | tail -20
+sudo grep -ic playing /root/.RoonServer/Logs/RoonServer_log.txt   # 0 = 自本次启动以来没播放过
+```
+
+- 启动后每个 zone 会打 `[zone X] Loaded Queue=N Tracks` 与 `[Inactive] [STOPPED @ 0:00]`，这就是空闲态。
+- `Loaded Queue=N` 的 N 同时是队列残留量的直接读数（队列没清干净会看到几千首）。
+- zone 名与输出设备也在日志里：`created zone <name>` / `created endpoint for raat device`。
+
+**2. 看谁连着 Roon 的扩展口**
+
+```bash
+ss -tnp | grep -E "9330|9200"     # 9330 = 扩展 API (MOO/1)，9200 = RAATServer
+```
+
+Roon 扩展 API 是 `ws://127.0.0.1:9330/api`，协议 MOO/1（`MOO/1 REQUEST <service>/<name>` + `Request-Id` 头，JSON body 带 `Content-Length`）。
+
+- `com.roonlabs.registry:1/info` **不需要授权**，能拿到 `core_id` / `display_name` / 版本。
+- `com.roonlabs.transport:1/zones` **需要已授权扩展的 token**，没 token 直接返回 `COMPLETE Unauthorized`；token 存在 `/root/.RoonServer/Database/Registry/Core/authorizedextensions_v1`（加密，不能手抄）。用 `scripts/roon_probe.py` 探，拿到多少算多少——**不要为了查状态去新注册一个扩展**，那会在客户端弹授权请求。
+- `http://127.0.0.1:9330/` 的普通 GET 返回 404 是正常的，它不是 REST 服务。
+
+**3. 看有没有人登录 / 跑脚本**
+
+```bash
+who -u; sudo ss -tnp state established '( sport = :22 )'
+ps -eo pid,user,etime,cmd --sort=start_time | grep -iE "roon|moo" | grep -v grep
+```
+
+**卡死的扩展脚本**：第三方 helper（如 `/tmp/roon_clear_queue.py`，WorkBuddy 一类）挂几天是常态。
+
+- 判据：进程 `STAT=Ssl`、`WCHAN=ep_poll`，`ls -l /proc/<pid>/fd` 只有 eventpoll + socketpair（**没有** TCP 连接），token 文件（`~/.roon_workbuddy_token`）也不存在 → 它根本没在跟 Roon 说话，只是空转。
+- 根因：这类脚本的 `wait_response()` 常写成 `while not any(...): await asyncio.sleep(...)`，超时参数形同虚设，断线后永远等下去。
+- 处理：按 PID `kill`（`pkill -f` 会误杀自己的 bash 包装）。别把「进程还在」当成「它在起作用」——要核它的目标结果（队列条数、播放状态）到底变没变。
+
+**账号态**：日志里反复出现 `failed to refresh account info: Result[Status=Unauthorized]` / `EnsureAuthReady failed: Unauthorized` = Roon 账号 token 过期，要在客户端 Settings → Account 重新登录（影响 Tidal/Qobuz/ARC，不影响本地库播放）。
+
 ## 全库扫描注意
 
 - 递归 `glob` 上万文件很慢（十几分钟级），先测速再决定，放后台跑并轮询日志。

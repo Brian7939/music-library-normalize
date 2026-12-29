@@ -186,6 +186,7 @@ Roon 只认专辑目录下的 `cover.jpg` / `folder.jpg`，别的名字靠猜。
   - `--quiet` 只看作品清单不逐轨列表；`--out plan.json` 落 plan，`--plan plan.json` 可复用到 apply/verify。
   - `--tidy` 才重排现有值的排版（`No. 1`→`No.1`、`In`→`in`）——这是个拆库级动作，只在确定要全库统一时用。
 - `scripts/img_size.py <文件...>` — 无 Pillow 环境下的 JPEG/PNG 尺寸探测。
+- `scripts/roon_probe.py` — 只读探针：`registry:1/info` 拿 Core 信息，再试 `transport:1/zones`（无授权会回 `Unauthorized`，属正常）。查「Roon 是不是有终端在用 / 现在在不在播放」的完整判法（日志 zone 状态、9330 扩展口连接、卡死的扩展脚本）见 `references/server-env.md` 的「Roon 运行状态排查」。
 
 ## batch.json 示例
 
@@ -248,4 +249,4 @@ Roon 只认专辑目录下的 `cover.jpg` / `folder.jpg`，别的名字靠猜。
 - 图片不更新时先确认 Roon **Core** 已重读（`/root/.RoonServer/Logs/RoonServer_log.txt` 找 dirty tracks），再清**客户端**缓存（macOS：`~/Library/Roon/Cache/brooimages_1`，改名重建，别删除）。
 - 客户端「找不到 Core」先查是不是同一张网：对比两端公网 IP 与网关 MAC，看 `arp -an` 是否 incomplete。Roon 的局域网发现靠广播，Tailscale 这类三层隧道过不去。
 
-服务器环境、SSH 别名、路径约定见 `references/server-env.md`。
+服务器环境、SSH 别名、路径约定、Roon 运行状态排查见 `references/server-env.md`。
